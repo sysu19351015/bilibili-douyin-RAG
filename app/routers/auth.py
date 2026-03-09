@@ -7,15 +7,36 @@ from fastapi import APIRouter, HTTPException, Depends
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from pydantic import BaseModel
 from app.database import get_db, get_db_context
 from app.models import QRCodeResponse, LoginStatusResponse, UserSession as UserSessionModel
 from app.services.bilibili import BilibiliService
+from app.services.douyin import DouyinService
 import uuid
 
 router = APIRouter(prefix="/auth", tags=["认证"])
 
 # 临时存储登录会话（生产环境应使用 Redis）
 login_sessions = {}
+
+
+class DouyinCookieLoginRequest(BaseModel):
+    cookie: str
+    uname: str = "抖音用户"
+
+
+def _parse_cookie_string(cookie_string: str) -> dict:
+    cookies = {}
+    for pair in (cookie_string or "").split(";"):
+        pair = pair.strip()
+        if not pair or "=" not in pair:
+            continue
+        key, value = pair.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if key:
+            cookies[key] = value
+    return cookies
 
 
 @router.get("/qrcode", response_model=QRCodeResponse)
@@ -32,7 +53,8 @@ async def generate_qrcode():
         
         # 存储会话
         login_sessions[result["qrcode_key"]] = {
-            "status": "waiting"
+            "status": "waiting",
+            "platform": "bilibili",
         }
         
         return QRCodeResponse(
@@ -117,6 +139,7 @@ async def poll_qrcode_status(qrcode_key: str, db: AsyncSession = Depends(get_db)
 
             # 内存缓存（为了兼容旧代码）
             login_sessions[session_id] = {
+                "platform": "bilibili",
                 "cookies": cookies,
                 "user_info": user_info_dict,
                 "refresh_token": result.get("refresh_token")
@@ -165,6 +188,46 @@ async def get_session_info(session_id: str):
     return {"valid": True, "user_info": session.get("user_info")}
 
 
+@router.post("/douyin/cookie")
+async def login_with_douyin_cookie(payload: DouyinCookieLoginRequest):
+    """抖音 Cookie 登录（MVP）"""
+    cookies = _parse_cookie_string(payload.cookie)
+    if not cookies:
+        raise HTTPException(status_code=400, detail="Cookie 为空或格式不正确")
+
+    service = DouyinService(cookies=cookies)
+    try:
+        user = await service.get_user_info()
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"抖音 Cookie 无效: {e}")
+    finally:
+        await service.close()
+
+    uname = user.get("nickname") or payload.uname or "抖音用户"
+    uid_text = str(user.get("uid") or user.get("sec_uid") or "0")
+    try:
+        mid = abs(hash(uid_text)) % 2147483647
+    except Exception:
+        mid = 0
+
+    session_id = str(uuid.uuid4())
+    login_sessions[session_id] = {
+        "platform": "douyin",
+        "cookies": cookies,
+        "user_info": {
+            "mid": mid,
+            "uname": uname,
+            "face": user.get("avatar_thumb", {}).get("url_list", [""])[0],
+        },
+    }
+
+    return {
+        "session_id": session_id,
+        "platform": "douyin",
+        "user_info": login_sessions[session_id]["user_info"],
+    }
+
+
 @router.delete("/session/{session_id}")
 async def logout(session_id: str):
     """
@@ -192,6 +255,7 @@ async def get_session(session_id: str) -> dict:
         if not db_session or not db_session.is_valid:
             return None
         session = {
+            "platform": "bilibili",
             "cookies": {
                 "SESSDATA": db_session.sessdata,
                 "bili_jct": db_session.bili_jct,

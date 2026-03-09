@@ -14,11 +14,12 @@ import OrganizePreviewModal from "@/components/OrganizePreviewModal";
 
 interface Props {
   sessionId: string;
+  platform?: "bilibili" | "douyin";
   onBuildDone?: () => void;
   onSelectionChange?: (folderIds: number[]) => void;
 }
 
-export default function SourcesPanel({ sessionId, onBuildDone, onSelectionChange }: Props) {
+export default function SourcesPanel({ sessionId, platform = "bilibili", onBuildDone, onSelectionChange }: Props) {
   const [folders, setFolders] = useState<(FavoriteFolder & { videos?: Video[]; expanded?: boolean; loading?: boolean; count_source?: "bili" | "filtered" | "db" })[]>([]);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [loading, setLoading] = useState(true);
@@ -241,20 +242,22 @@ export default function SourcesPanel({ sessionId, onBuildDone, onSelectionChange
           <div className="panel-subtitle">{folders.length} 个</div>
         </div>
         <div className="panel-actions">
-          <button
-            onClick={() => {
-              const def = folders.find((f) => f.is_default || f.title === "默认收藏夹");
-              if (def) {
-                openOrganizePreview(def.media_id);
-              } else {
-                setOrganizeMessage("未找到默认收藏夹");
-              }
-            }}
-            className="btn btn-ghost"
-            disabled={loading || organizeLoading}
-          >
-            {organizeLoading ? "整理中..." : "快速整理默认收藏夹"}
-          </button>
+          {platform === "bilibili" && (
+            <button
+              onClick={() => {
+                const def = folders.find((f) => f.is_default || f.title === "默认收藏夹");
+                if (def) {
+                  openOrganizePreview(def.media_id);
+                } else {
+                  setOrganizeMessage("未找到默认收藏夹");
+                }
+              }}
+              className="btn btn-ghost"
+              disabled={loading || organizeLoading}
+            >
+              {organizeLoading ? "整理中..." : "快速整理默认收藏夹"}
+            </button>
+          )}
           <button onClick={refresh} className="btn btn-ghost" disabled={loading}>
             {loading ? "加载中..." : "刷新"}
           </button>

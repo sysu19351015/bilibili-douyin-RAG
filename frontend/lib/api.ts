@@ -24,6 +24,7 @@ async function request<T>(
         if (typeof window !== "undefined") {
             localStorage.removeItem("bili_session");
             localStorage.removeItem("bili_user");
+            localStorage.removeItem("bili_platform");
             window.location.href = "/";
         }
         throw new Error("会话已过期，请重新登录");
@@ -177,6 +178,13 @@ export const authApi = {
     // 退出登录
     logout: (sessionId: string) =>
         request(`/auth/session/${sessionId}`, { method: "DELETE" }),
+
+    // 抖音 Cookie 登录
+    loginDouyinByCookie: (cookie: string, uname?: string) =>
+        request<{ session_id: string; platform: "douyin"; user_info: UserInfo }>("/auth/douyin/cookie", {
+            method: "POST",
+            body: JSON.stringify({ cookie, uname: uname || "抖音用户" }),
+        }),
 };
 
 // 收藏夹相关

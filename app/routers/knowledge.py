@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db, get_db_context
 from app.models import FavoriteFolder, FavoriteVideo, VideoCache, UserSession, ContentSource, VideoContent
 from app.services.bilibili import BilibiliService
+from app.services.douyin import DouyinService
 from app.services.content_fetcher import ContentFetcher
 from app.services.asr import ASRService
 from app.services.rag import RAGService
@@ -159,23 +160,24 @@ async def _upsert_video_cache(db: AsyncSession, bvid: str, meta: dict) -> None:
 
 async def _sync_folder(
     db: AsyncSession,
-    bili: BilibiliService,
+    source_service,
     rag: RAGService,
-    content_fetcher: ContentFetcher,
+    content_fetcher: Optional[ContentFetcher],
     session_id: str,
     folder_id: int,
+    platform: str = "bilibili",
     exclude_bvids: Optional[set[str]] = None,
     progress_callback: Optional[Callable[[str], None]] = None,
 ) -> dict:
     """同步单个收藏夹到向量库"""
     info = {}
     try:
-        info_result = await bili.get_favorite_content(folder_id, pn=1, ps=1)
+        info_result = await source_service.get_favorite_content(folder_id, pn=1, ps=1)
         info = info_result.get("info", {})
     except Exception as e:
         logger.warning(f"获取收藏夹信息失败 [{folder_id}]: {e}")
 
-    videos = await bili.get_all_favorite_videos(folder_id)
+    videos = await source_service.get_all_favorite_videos(folder_id)
     total_in_folder = info.get("media_count", len(videos))
 
     # 保护：接口异常返回空列表时，避免误删
@@ -222,6 +224,7 @@ async def _sync_folder(
             "duration": media.get("duration"),
             "owner_name": owner.get("name"),
             "owner_mid": owner.get("mid"),
+            "url": media.get("url"),
         }
     
     if skipped_invalid > 0:
@@ -315,9 +318,19 @@ async def _sync_folder(
             should_reindex = False
 
             if needs_fetch:
-                content = await content_fetcher.fetch_content(
-                    bvid, cid=meta["cid"], title=meta["title"]
-                )
+                if platform == "douyin":
+                    basic_text = (meta.get("intro") or "").strip() or meta.get("title") or ""
+                    content = VideoContent(
+                        bvid=bvid,
+                        title=meta["title"],
+                        content=basic_text,
+                        source=ContentSource.BASIC_INFO,
+                        outline=None,
+                    )
+                else:
+                    content = await content_fetcher.fetch_content(
+                        bvid, cid=meta["cid"], title=meta["title"]
+                    )
                 new_text = (content.content or "").strip() if content else ""
                 new_source = content.source.value if content else None
 
@@ -352,9 +365,19 @@ async def _sync_folder(
                         cache.is_processed = True
                         logger.info(f"[{bvid}] 使用缓存 ASR 内容重建向量")
                     else:
-                        content = await content_fetcher.fetch_content(
-                            bvid, cid=meta["cid"], title=meta["title"]
-                        )
+                        if platform == "douyin":
+                            basic_text = (meta.get("intro") or "").strip() or meta.get("title") or ""
+                            content = VideoContent(
+                                bvid=bvid,
+                                title=meta["title"],
+                                content=basic_text,
+                                source=ContentSource.BASIC_INFO,
+                                outline=None,
+                            )
+                        else:
+                            content = await content_fetcher.fetch_content(
+                                bvid, cid=meta["cid"], title=meta["title"]
+                            )
                         if cache:
                             cache.content = content.content
                             cache.content_source = content.source.value
@@ -527,22 +550,30 @@ async def sync_folders(
     cookies = session.get("cookies", {})
     user_info = session.get("user_info", {})
 
-    bili = BilibiliService(
-        sessdata=cookies.get("SESSDATA"),
-        bili_jct=cookies.get("bili_jct"),
-        dedeuserid=cookies.get("DedeUserID"),
-    )
+    platform = session.get("platform", "bilibili")
+    if platform == "douyin":
+        source_service = DouyinService(cookies=cookies)
+        content_fetcher = None
+    else:
+        source_service = BilibiliService(
+            sessdata=cookies.get("SESSDATA"),
+            bili_jct=cookies.get("bili_jct"),
+            dedeuserid=cookies.get("DedeUserID"),
+        )
+        asr_service = ASRService()
+        content_fetcher = ContentFetcher(source_service, asr_service)
     rag = get_rag_service()
-    asr_service = ASRService()
-    content_fetcher = ContentFetcher(bili, asr_service)
 
     try:
         folder_ids = request.folder_ids or []
         if not folder_ids:
-            mid = user_info.get("mid") or cookies.get("DedeUserID")
-            if not mid:
-                raise HTTPException(status_code=400, detail="无法获取用户信息")
-            folders = await bili.get_user_favorites(mid=mid)
+            if platform == "douyin":
+                folders = await source_service.get_user_favorites()
+            else:
+                mid = user_info.get("mid") or cookies.get("DedeUserID")
+                if not mid:
+                    raise HTTPException(status_code=400, detail="无法获取用户信息")
+                folders = await source_service.get_user_favorites(mid=mid)
             folder_ids = [folder.get("id") for folder in folders if folder.get("id")]
 
         results: List[SyncResult] = []
@@ -550,11 +581,12 @@ async def sync_folders(
             try:
                 result = await _sync_folder(
                     db,
-                    bili,
+                    source_service,
                     rag,
                     content_fetcher,
                     session_id,
                     folder_id,
+                    platform=platform,
                 )
                 results.append(SyncResult(**result))
             except Exception as e:
@@ -573,7 +605,7 @@ async def sync_folders(
 
         return results
     finally:
-        await bili.close()
+        await source_service.close()
 
 
 @router.post("/build")
@@ -620,18 +652,23 @@ async def _build_knowledge_base_task(
 ):
     """后台构建任务"""
     cookies = session.get("cookies", {})
+    platform = session.get("platform", "bilibili")
 
     try:
         build_tasks[task_id]["status"] = "running"
         build_tasks[task_id]["current_step"] = "同步收藏夹..."
 
-        bili = BilibiliService(
-            sessdata=cookies.get("SESSDATA"),
-            bili_jct=cookies.get("bili_jct"),
-            dedeuserid=cookies.get("DedeUserID"),
-        )
-        asr_service = ASRService()
-        content_fetcher = ContentFetcher(bili, asr_service)
+        if platform == "douyin":
+            source_service = DouyinService(cookies=cookies)
+            content_fetcher = None
+        else:
+            source_service = BilibiliService(
+                sessdata=cookies.get("SESSDATA"),
+                bili_jct=cookies.get("bili_jct"),
+                dedeuserid=cookies.get("DedeUserID"),
+            )
+            asr_service = ASRService()
+            content_fetcher = ContentFetcher(source_service, asr_service)
         rag = get_rag_service()
 
         try:
@@ -663,11 +700,12 @@ async def _build_knowledge_base_task(
 
                     result = await _sync_folder(
                         db,
-                        bili,
+                        source_service,
                         rag,
                         content_fetcher,
                         session_id,
                         folder_id,
+                        platform=platform,
                         exclude_bvids=set(exclude_bvids),
                         progress_callback=progress_cb,
                     )
@@ -684,7 +722,7 @@ async def _build_knowledge_base_task(
 
             logger.info(f"知识库构建完成: 新增 {total_added}，移除 {total_removed}")
         finally:
-            await bili.close()
+            await source_service.close()
 
     except Exception as e:
         logger.error(f"构建任务失败: {e}")

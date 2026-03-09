@@ -10,6 +10,7 @@ import { UserInfo, authApi } from "@/lib/api";
 export default function Home() {
   const [session, setSession] = useState<string | null>(null);
   const [user, setUser] = useState<string | null>(null);
+  const [platform, setPlatform] = useState<string | null>(null);
   const [showLogin, setShowLogin] = useState(false);
   const [showDemo, setShowDemo] = useState(false);
   const [statsKey, setStatsKey] = useState(0);
@@ -58,26 +59,32 @@ export default function Home() {
   useEffect(() => {
     const s = localStorage.getItem("bili_session");
     const u = localStorage.getItem("bili_user");
+    const p = localStorage.getItem("bili_platform");
     if (s && u) {
       setSession(s);
       setUser(u);
+      setPlatform(p || "bilibili");
     }
   }, []);
 
-  const onLogin = (sid: string, info: UserInfo) => {
+  const onLogin = (sid: string, info: UserInfo, loginPlatform: "bilibili" | "douyin") => {
     setSession(sid);
     setUser(info.uname);
+    setPlatform(loginPlatform);
     setShowLogin(false);
     localStorage.setItem("bili_session", sid);
     localStorage.setItem("bili_user", info.uname);
+    localStorage.setItem("bili_platform", loginPlatform);
   };
 
   const onLogout = () => {
     if (session) authApi.logout(session).catch(() => { });
     setSession(null);
     setUser(null);
+    setPlatform(null);
     localStorage.removeItem("bili_session");
     localStorage.removeItem("bili_user");
+    localStorage.removeItem("bili_platform");
   };
 
   return (
@@ -91,7 +98,7 @@ export default function Home() {
           </div>
           <div>
             <span className="brand-title">BiliMind·收藏夹知识库</span>
-            <span className="brand-subtitle">Save • Learn • Ask</span>
+            <span className="brand-subtitle">B站 / 抖音 · Save • Learn • Ask</span>
           </div>
         </div>
 
@@ -100,7 +107,7 @@ export default function Home() {
             <>
               <span className="user-chip">
                 <span>已登录</span>
-                <strong>{user}</strong>
+                <strong>{user}{platform === "douyin" ? "（抖音）" : "（B站）"}</strong>
               </span>
               <button onClick={onLogout} className="btn-icon" title="退出">
                 <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -110,7 +117,7 @@ export default function Home() {
             </>
           ) : (
             <button onClick={() => setShowLogin(true)} className="btn btn-primary">
-              扫码登录
+              登录
             </button>
           )}
         </div>
@@ -120,7 +127,7 @@ export default function Home() {
         {!session ? (
           <section className="hero">
             <div className="hero-content">
-              <span className="hero-kicker">让你的B站收藏夹不再吃灰</span>
+              <span className="hero-kicker">让你的视频收藏夹不再吃灰</span>
               <h1 className="hero-title">把"收藏"变成真正可用的知识</h1>
               <p className="hero-desc">
                 很多人收藏了大量学习视频，却迟迟没看、没整理、也找不到重点。<br />
@@ -129,7 +136,7 @@ export default function Home() {
 
               <div className="hero-actions">
                 <button className="btn btn-primary btn-lg" onClick={() => setShowLogin(true)}>
-                  扫码登录开始构建
+                  登录开始构建
                 </button>
                 <button className="btn btn-outline" onClick={() => setShowDemo(true)}>
                   体验检索流程
@@ -161,6 +168,7 @@ export default function Home() {
             <aside className="panel panel-sources" style={{ width: leftWidth, flexShrink: 0 }}>
               <SourcesPanel
                 sessionId={session}
+                platform={(platform as "bilibili" | "douyin") || "bilibili"}
                 onBuildDone={() => setStatsKey((v) => v + 1)}
                 onSelectionChange={setSelectedFolderIds}
               />
@@ -185,7 +193,7 @@ export default function Home() {
       </main>
 
       <footer className="app-footer">
-        <p>BiliMind © 2026 · 基于 Bilibili API 构建 · 由 AI 驱动</p>
+        <p>BiliMind © 2026 · 基于视频收藏接口构建 · 由 AI 驱动</p>
       </footer>
 
       <LoginModal isOpen={showLogin} onClose={() => setShowLogin(false)} onSuccess={onLogin} />

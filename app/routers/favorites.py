@@ -9,9 +9,14 @@ from typing import List, Optional
 from pydantic import BaseModel
 from app.models import FavoriteFolderInfo
 from app.services.bilibili import BilibiliService
+from app.services.douyin import DouyinService
 from app.routers.auth import get_session
 
 router = APIRouter(prefix="/favorites", tags=["收藏夹"])
+
+
+def _is_douyin_session(session: dict) -> bool:
+    return (session or {}).get("platform") == "douyin"
 
 
 def _is_default_folder(folder: dict) -> bool:
@@ -78,15 +83,20 @@ async def get_favorites_list(session_id: str = Query(..., description="会话ID"
     user_info = session.get("user_info", {})
     
     try:
-        bili = BilibiliService(
-            sessdata=cookies.get("SESSDATA"),
-            bili_jct=cookies.get("bili_jct"),
-            dedeuserid=cookies.get("DedeUserID")
-        )
-        
-        mid = user_info.get("mid") or cookies.get("DedeUserID")
-        folders = await bili.get_user_favorites(mid=mid)
-        await bili.close()
+        if _is_douyin_session(session):
+            douyin = DouyinService(cookies=cookies)
+            folders = await douyin.get_user_favorites()
+            await douyin.close()
+        else:
+            bili = BilibiliService(
+                sessdata=cookies.get("SESSDATA"),
+                bili_jct=cookies.get("bili_jct"),
+                dedeuserid=cookies.get("DedeUserID")
+            )
+
+            mid = user_info.get("mid") or cookies.get("DedeUserID")
+            folders = await bili.get_user_favorites(mid=mid)
+            await bili.close()
         
         result = []
         for folder in folders:
@@ -122,14 +132,18 @@ async def get_favorite_videos(
     cookies = session.get("cookies", {})
     
     try:
-        bili = BilibiliService(
-            sessdata=cookies.get("SESSDATA"),
-            bili_jct=cookies.get("bili_jct"),
-            dedeuserid=cookies.get("DedeUserID")
-        )
-        
-        result = await bili.get_favorite_content(media_id, pn=page, ps=page_size)
-        await bili.close()
+        if _is_douyin_session(session):
+            douyin = DouyinService(cookies=cookies)
+            result = await douyin.get_favorite_content(media_id, pn=page, ps=page_size)
+            await douyin.close()
+        else:
+            bili = BilibiliService(
+                sessdata=cookies.get("SESSDATA"),
+                bili_jct=cookies.get("bili_jct"),
+                dedeuserid=cookies.get("DedeUserID")
+            )
+            result = await bili.get_favorite_content(media_id, pn=page, ps=page_size)
+            await bili.close()
         
         # 处理视频列表
         videos = []
@@ -173,14 +187,18 @@ async def get_all_favorite_videos(
     cookies = session.get("cookies", {})
     
     try:
-        bili = BilibiliService(
-            sessdata=cookies.get("SESSDATA"),
-            bili_jct=cookies.get("bili_jct"),
-            dedeuserid=cookies.get("DedeUserID")
-        )
-        
-        all_videos = await bili.get_all_favorite_videos(media_id)
-        await bili.close()
+        if _is_douyin_session(session):
+            douyin = DouyinService(cookies=cookies)
+            all_videos = await douyin.get_all_favorite_videos(media_id)
+            await douyin.close()
+        else:
+            bili = BilibiliService(
+                sessdata=cookies.get("SESSDATA"),
+                bili_jct=cookies.get("bili_jct"),
+                dedeuserid=cookies.get("DedeUserID")
+            )
+            all_videos = await bili.get_all_favorite_videos(media_id)
+            await bili.close()
         
         # 处理视频列表（过滤失效视频）
         videos = []

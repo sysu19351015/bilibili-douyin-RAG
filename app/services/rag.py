@@ -169,6 +169,10 @@ class RAGService:
         
         # 创建文档
         documents = []
+        if (video.bvid or "").startswith("dy_"):
+            source_url = f"https://www.douyin.com/video/{video.bvid[3:]}"
+        else:
+            source_url = f"https://www.bilibili.com/video/{video.bvid}"
         for i, chunk in enumerate(valid_chunks):
             doc = Document(
                 page_content=chunk.strip(),  # 确保是干净的字符串
@@ -177,7 +181,7 @@ class RAGService:
                     "title": title,
                     "source": video.source.value,
                     "chunk_index": i,
-                    "url": f"https://www.bilibili.com/video/{video.bvid}"
+                    "url": source_url,
                 }
             )
             documents.append(doc)

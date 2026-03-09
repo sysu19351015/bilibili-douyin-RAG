@@ -20,6 +20,12 @@ from app.routers.knowledge import get_rag_service
 
 router = APIRouter(prefix="/chat", tags=["对话"])
 
+
+def _video_url_by_id(video_id: str) -> str:
+    if (video_id or "").startswith("dy_"):
+        return f"https://www.douyin.com/video/{video_id[3:]}"
+    return f"https://www.bilibili.com/video/{video_id}"
+
 def _get_llm_client() -> OpenAI:
     """获取 LLM 客户端"""
     if not settings.openai_api_key:
@@ -343,7 +349,7 @@ async def _get_video_context(db: AsyncSession, folder_ids: List[int], include_co
             video_info += f" ({short_desc})"
         grouped[folder_name].append(video_info)
         seen_bvids.add(bvid)
-        sources.append({"bvid": bvid, "title": title, "url": f"https://www.bilibili.com/video/{bvid}"})
+        sources.append({"bvid": bvid, "title": title, "url": _video_url_by_id(bvid)})
     # 构建上下文文本
     context_parts = [f"【{folder_name}】\n" + "\n".join(videos) for folder_name, videos in grouped.items()]
     context = "\n\n".join(context_parts)
@@ -459,7 +465,7 @@ async def _prepare_messages(request: ChatRequest, db: AsyncSession) -> tuple[lis
             if content: context_parts.append(f"【{title}】\n{content}")
             if bvid and bvid not in seen_bvids:
                 seen_bvids.add(bvid)
-                sources.append({"bvid": bvid, "title": title, "url": f"https://www.bilibili.com/video/{bvid}"})
+                sources.append({"bvid": bvid, "title": title, "url": _video_url_by_id(bvid)})
         return _build_rag_messages("\n\n---\n\n".join(context_parts), question), sources, question
     # 兜底
     context, sources = await _get_video_context(db, folder_ids, include_content=False, limit=50)
